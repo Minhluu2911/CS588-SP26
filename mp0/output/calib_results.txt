@@ -1,0 +1,20 @@
+GT T_cam2_velo:
+[[ 2.34773698e-04 -9.99944155e-01 -1.05634778e-02  5.93721868e-02]
+ [ 1.04494074e-02  1.05653536e-02 -9.99889574e-01 -7.51087914e-02]
+ [ 9.99945389e-01  1.24365378e-04  1.04513030e-02 -2.72132796e-01]
+ [ 0.00000000e+00  0.00000000e+00  0.00000000e+00  1.00000000e+00]]
+Estimated T_cam2_velo (ICP):
+[[ 0.00644021 -0.99992239 -0.01066451  0.01089359]
+ [ 0.01350982  0.01075076 -0.99985094 -0.12303901]
+ [ 0.999888    0.00629518  0.01357801 -0.11427693]
+ [ 0.          0.          0.          1.        ]]
+INIT rotation error (deg): 0.851
+INIT translation error (m): 1.314
+INIT inlier ratio: 0.1154
+INIT outlier ratio: 0.8846
+ICP rotation error (deg): 0.396
+ICP translation error (m): 0.171
+ICP inlier ratio: 0.7276
+ICP outlier ratio: 0.2724
+GT inlier ratio: 0.8866
+GT outlier ratio: 0.1134

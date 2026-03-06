@@ -32,13 +32,32 @@ def project_point_cloud_to_image(points: np.ndarray, T_cam_velo: np.ndarray, K_c
       1) Transform velodyne points into the camera frame.
       2) Apply perspective projection with intrinsics.
       3) Filter out invalid points (e.g., z <= 0).
+
+      points: (N,4)
+      T_cam_velo: (3,4)
+      K_cam: (3,3)
     """
     # ======= STUDENT TODO START (edit only inside this block) =======
     # TODO(student): implement projection.
-
     # Placeholder to keep the script runnable.
-    n = points.shape[0]
-    return np.zeros((0, 2), dtype=np.float32), np.zeros((0,), dtype=np.float32), np.zeros((n,), dtype=bool)
+    n = points.shape[0] # the last dimension of org_pts is reflectance (intensity) (N,4)
+    pts_h = np.hstack([points[:, :3], np.ones((n, 1), dtype=np.float32)])  # so we drop it and adding one for homogeneous coordinate (N,4)
+
+    # Step 1: transform to camera frame
+    pts_cam = (T_cam_velo @ pts_h.T).T  # (N,3)
+
+    # Step 3: filter points behind camera (z <= 0)
+    valid_mask = pts_cam[:, 2] > 0 # (N,) boolean mask
+    pts_valid = pts_cam[valid_mask] # (M,3) only valid points
+    z_vals = pts_valid[:, 2].copy() # save depth
+
+    # Step 2: apply intrinsics K
+    pts_img = pts_valid @ K_cam.T # [uz, vz, z] (M,3)
+
+    # divide by z to get [u, v] (M,2) pixel coordinates
+    pts_2d = pts_img[:, :2] / pts_img[:, 2:3]  # (M,2) pixel coords
+
+    return pts_2d.astype(np.float32), z_vals.astype(np.float32), valid_mask
 
     # ======= STUDENT TODO END (do not change code outside this block) =======
 
@@ -50,16 +69,43 @@ def build_blueprint() -> bp.Blueprint:
     panels for GPS + raw images.
     """
     # ======= STUDENT TODO START (edit only inside this block) =======
-    # TODO(student): implement the full layout.
-    # Placeholder minimal layout to keep the script runnable.
+
+    # Large 3D view showing LiDAR cloud, tracklet boxes, and camera frusta
     view_3d = bp.Spatial3DView(
         origin="world",
         contents=["world/velo", "world/tracklets", "world/cam0", "world/cam2", "world/cam3"],
         name="3D",
     )
-    cam2 = bp.Spatial2DView(origin="world/cam2", contents="$origin/image", name="cam2")
-    cam3 = bp.Spatial2DView(origin="world/cam3", contents="$origin/image", name="cam3")
-    layout = bp.Horizontal(view_3d, bp.Vertical(cam2, cam3, row_shares=[1, 1]), column_shares=[3, 1])
+
+    # GPS map showing current position and driving history
+    gps_view = bp.MapView(
+        origin="world",
+        contents=["world/gps", "world/gps_history"],
+        name="GPS",
+    )
+
+    # Raw camera images (no overlay)
+    cam2_raw = bp.Spatial2DView(origin="world/cam2", contents="$origin/image", name="cam2 raw")
+    cam3_raw = bp.Spatial2DView(origin="world/cam3", contents="$origin/image", name="cam3 raw")
+
+    # Right-side panel: GPS map on top, raw images below
+    right_panel = bp.Vertical(gps_view, cam2_raw, cam3_raw, row_shares=[2, 1, 1])
+
+    # Top section: large 3D view + right panel
+    top_section = bp.Horizontal(view_3d, right_panel, column_shares=[3, 1])
+
+    # Four 2D overlay views across the bottom strip
+    cam2_lidar  = bp.Spatial2DView(origin="world/cam2", contents="$origin/overlay",       name="cam2 LiDAR overlay")
+    cam3_lidar  = bp.Spatial2DView(origin="world/cam3", contents="$origin/overlay",       name="cam3 LiDAR overlay")
+    cam2_boxes  = bp.Spatial2DView(origin="world/cam2", contents="$origin/boxes_overlay", name="cam2 boxes overlay")
+    cam3_boxes  = bp.Spatial2DView(origin="world/cam3", contents="$origin/boxes_overlay", name="cam3 boxes overlay")
+
+    # Bottom strip: all four overlays side by side
+    bottom_strip = bp.Horizontal(cam2_lidar, cam3_lidar, cam2_boxes, cam3_boxes)
+
+    # Full layout: top (3D + info) over bottom (four overlays), 3:1 height ratio
+    layout = bp.Vertical(top_section, bottom_strip, row_shares=[3, 1])
+
     return bp.Blueprint(layout)
     # ======= STUDENT TODO END (do not change code outside this block) =======
 
@@ -75,12 +121,17 @@ def transform_box_to_cam0(
     Tracklets are in velodyne coordinates, so you must transform into cam0 rectified world
     """
     # ======= STUDENT TODO START (edit only inside this block) =======
-    # TODO(student): Tracklets are in velodyne coordinates, so you must
-    # transform into cam0 rectified world
 
-    # Edit `center_cam0` and `R_box_cam0` to the correct values
-    center_cam0 = center_velo
-    R_box_cam0 = R_box_velo
+    # T_cam0_velo is (4,4): [R | t; 0 0 0 1]
+    # To transform a point:  p_cam0 = R @ p_velo + t
+    R = T_cam0_velo[:3, :3]  # (3,3) rotation part
+    t = T_cam0_velo[:3, 3]   # (3,)  translation part
+
+    # Transform the box center from velodyne → cam0 frame
+    center_cam0 = R @ center_velo + t
+
+    # Rotate the box orientation: compose velodyne -> cam0 rotation with box rotation
+    R_box_cam0 = R @ R_box_velo
 
     # ======= STUDENT TODO END (do not change code outside this block) =======
     return center_cam0, R_box_cam0
@@ -92,10 +143,14 @@ def transform_lidar_to_cam0(pts_velo: np.ndarray, T_cam0_velo: np.ndarray) -> np
     Transform lidar from velodyne coordinates to cam0 rectified world coordinates.
     """
     # ======= STUDENT TODO START (edit only inside this block) =======
-    # TODO(student): Transform lidar into world (cam0) coordinates and colorize.
 
-    # Placeholder to keep the script runnable.
-    pts_cam0 = pts_velo
+    n = pts_velo.shape[0]
+
+    # Add homogeneous coordinate so we can apply the 4x4 transform
+    pts_h = np.hstack([pts_velo, np.ones((n, 1), dtype=np.float32)])  # (N,4)
+
+    # Apply T_cam0_velo: (4,4) @ (4,N) → (4,N), then transpose to (N,4)
+    pts_cam0 = (T_cam0_velo @ pts_h.T).T  # (N,4)
 
     # ======= STUDENT TODO END (do not change code outside this block) =======
     return pts_cam0[:, :3]

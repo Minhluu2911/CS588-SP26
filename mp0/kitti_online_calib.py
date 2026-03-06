@@ -22,12 +22,32 @@ def disparity_to_pointcloud(disp: np.ndarray, K: np.ndarray, baseline: float):
       3) Back-project to X, Y using pinhole model.
     """
     # ======= STUDENT TODO START (edit only inside this block) =======
-    # TODO(student): Implement unprojection from disparity to 3D points in camera frame.
-    
-    # Placeholder (keeps script runnable):
-    stereo_pts = np.array([[0.0, 0.0, 5.0]], dtype=np.float32)
-    valid = np.zeros_like(disp, dtype=bool)
-    valid[0, 0] = True
+
+    h, w = disp.shape
+
+    # Step 1: extract intrinsic parameters from K
+    fx = K[0, 0]
+    fy = K[1, 1]
+    cx = K[0, 2]
+    cy = K[1, 2]
+
+    # Build pixel coordinate grids: u = column index, v = row index
+    u, v = np.meshgrid(np.arange(w, dtype=np.float32),
+                       np.arange(h, dtype=np.float32))  # each (H, W)
+
+    # Step 2: compute depth Z = fx * baseline / disparity
+    # Only valid where disparity > 0 (zero disparity means infinite depth)
+    valid = disp > 0  # (H, W) boolean mask
+
+    Z = np.where(valid, fx * baseline / np.maximum(disp, 1e-6), 0.0)
+
+    # Step 3: back-project to 3D using pinhole model
+    # X = (u - cx) / fx * Z,  Y = (v - cy) / fy * Z
+    X = (u - cx) / fx * Z
+    Y = (v - cy) / fy * Z
+
+    # Stack valid pixels into (N, 3) point cloud in camera frame
+    stereo_pts = np.stack([X[valid], Y[valid], Z[valid]], axis=-1).astype(np.float32)
 
     # ======= STUDENT TODO END (do not change code outside this block) =======
     return stereo_pts, valid
@@ -76,13 +96,17 @@ def icp_align(
       3) Use threshold 0.3 and max_iteration 200.
     """
     # ======= STUDENT TODO START (edit only inside this block) =======
-    # TODO(student): Call Open3D ICP to align source -> target.
 
-    # Placeholder (keeps script runnable):
-    reg = o3d.pipelines.registration.RegistrationResult()
-    reg.transformation = np.eye(4, dtype=np.float32)
-    reg.fitness = 0.0
-    reg.inlier_rmse = 0.0
+    # Use point-to-point ICP: minimizes sum of squared point-to-point distances.
+    # Identity init because the source is already axis-aligned into camera space.
+    reg = o3d.pipelines.registration.registration_icp(
+        source,
+        target,
+        threshold,
+        np.eye(4),   # identity initial transformation (already aligned frame)
+        o3d.pipelines.registration.TransformationEstimationPointToPoint(),
+        o3d.pipelines.registration.ICPConvergenceCriteria(max_iteration=max_iteration),
+    )
 
     # ======= STUDENT TODO END (do not change code outside this block) =======
     return reg
